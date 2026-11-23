@@ -1,4 +1,7 @@
-# Yol Sağlık — Yol Hasarı ve Çukur Tespiti (Streamlit demo)
+# Road-Damage-and-Pothole-Detection
+Road Surface Crack and Pothole Detection Using YOLO — Computer Vision for Road Maintenance.
+
+## Yol Sağlık — Yol Hasarı ve Çukur Tespiti (Streamlit demo)
 
 Görüntü işleme dersi projesi. Vatandaş yolda gördüğü sorunun fotoğrafını yükler; yapay zekâ sorunun
 **çukur**, **yol hasarı** veya **su birikintisi** olduğunu belirleyip YOLO ile işaretler. Bildirim belediyeye
