@@ -1,0 +1,14 @@
+streamlit>=1.50
+streamlit-folium>=0.20
+folium>=0.16
+numpy
+pandas
+pillow
+reportlab
+ultralytics>=8.2
+huggingface_hub
+# CLIP (YOLO-World sınıfları + sahne sınıflandırma için)
+ftfy
+regex
+clip @ git+https://github.com/ultralytics/CLIP.git
+# GPU (RTX 3050) için PyTorch'u CUDA'lı kurun: https://pytorch.org/get-started/locally/

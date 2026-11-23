@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+.venv*/
+
+# Modeller — ilk açılışta otomatik indirilir (GitHub 100 MB sınırı)
+models/*
+!models/.gitkeep
+weights/
+*.pt
+*.pth
+*.onnx
+
+# Çalışma verisi — kişisel bilgi içerir (e-postalar, şifre özetleri, fotoğraflar)
+data/*.db
+data/*.db-journal
+data/fotograflar/*
+!data/fotograflar/.gitkeep
+outbox/*
+!outbox/.gitkeep
+
+# Gizli ayarlar
+.streamlit/secrets.toml
+.env
