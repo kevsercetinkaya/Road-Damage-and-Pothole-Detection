@@ -1,0 +1,18 @@
+Fotoğrafların özgün adları, üretici ve lisans bilgilerini içeren kaynak sayfaları.
+Kopyalar JPEG olarak en fazla 1600 piksele küçültülmüştür.
+
+cukur/cukur_01.jpg | Potholes on road.jpg | https://commons.wikimedia.org/wiki/File:Potholes_on_road.jpg
+cukur/cukur_02.jpg | Potholes on asphalt road 20171023.jpg | https://commons.wikimedia.org/wiki/File:Potholes_on_asphalt_road_20171023.jpg
+cukur/cukur_03.jpg | Pothole om a road.jpg | https://commons.wikimedia.org/wiki/File:Pothole_om_a_road.jpg
+cukur/cukur_04.jpg | Marked Pothole.jpg | https://commons.wikimedia.org/wiki/File:Marked_Pothole.jpg
+cukur/cukur_05.jpg | A Pothole on road with water.jpg | https://commons.wikimedia.org/wiki/File:A_Pothole_on_road_with_water.jpg
+catlak/catlak_01.jpg | Reflective Cracks.jpg | https://commons.wikimedia.org/wiki/File:Reflective_Cracks.jpg
+catlak/catlak_02.jpg | Asphalt Cracks (42291397720).jpg | https://commons.wikimedia.org/wiki/File:Asphalt_Cracks_%2842291397720%29.jpg
+catlak/catlak_03.jpg | Worn cracked asphalt pavement.jpg | https://commons.wikimedia.org/wiki/File:Worn_cracked_asphalt_pavement.jpg
+catlak/catlak_04.jpg | Cracked Pavement.jpg | https://commons.wikimedia.org/wiki/File:Cracked_Pavement.jpg
+catlak/catlak_05.jpg | An ominous crack in the road surface - geograph.org.uk - 6837497.jpg | https://commons.wikimedia.org/wiki/File:An_ominous_crack_in_the_road_surface_-_geograph.org.uk_-_6837497.jpg
+saglam_yol/saglam_yol_01.jpg | Photo of road after resurfacing.jpg | https://commons.wikimedia.org/wiki/File:Photo_of_road_after_resurfacing.jpg
+saglam_yol/saglam_yol_02.jpg | Broadlea Mount, newly resurfaced - geograph.org.uk - 8423090.jpg | https://commons.wikimedia.org/wiki/File:Broadlea_Mount%2C_newly_resurfaced_-_geograph.org.uk_-_8423090.jpg
+saglam_yol/saglam_yol_03.jpg | B5305 Penrith to Wigton route. - geograph.org.uk - 146560.jpg | https://commons.wikimedia.org/wiki/File:B5305_Penrith_to_Wigton_route._-_geograph.org.uk_-_146560.jpg
+saglam_yol/saglam_yol_04.jpg | Grit bin and resurfaced road - geograph.org.uk - 8373776.jpg | https://commons.wikimedia.org/wiki/File:Grit_bin_and_resurfaced_road_-_geograph.org.uk_-_8373776.jpg
+saglam_yol/saglam_yol_05.jpg | 20210710 105759 Fresh asphalt.jpg | https://commons.wikimedia.org/wiki/File:20210710_105759_Fresh_asphalt.jpg
