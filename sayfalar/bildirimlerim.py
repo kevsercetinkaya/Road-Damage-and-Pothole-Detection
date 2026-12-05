@@ -6,7 +6,6 @@ import html
 import streamlit as st
 
 from cekirdek import db
-from cekirdek.yardimci import FOTO_DIZIN
 
 from . import ortak, oturum
 
@@ -19,9 +18,9 @@ def _kart(k: dict) -> None:
     with st.container(border=True):
         sol, sag = st.columns([1, 2.6], gap="medium")
         with sol:
-            foto = FOTO_DIZIN / k["foto"] if k.get("foto") else None
-            if foto and foto.exists():
-                st.image(str(foto), width="stretch")
+            foto = db.foto_getir(k.get("foto"))
+            if foto:
+                st.image(foto, width="stretch")
             else:
                 st.markdown(f"<div style='font-size:3rem;text-align:center'>{ortak.TUR_IKON.get(k['tur'], '⚠️')}</div>",
                             unsafe_allow_html=True)

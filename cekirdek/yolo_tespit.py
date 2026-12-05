@@ -1,48 +1,42 @@
-"""Yapay zekâ ile yol sorunu tespiti: Çukur / Yol hasarı / Su birikintisi.
+"""Yol hasarı tespit sistemi: YOLOv8s + U-Net (çatlak) + SAM 2.1 (çukur) (tek akış).
 
-Üç parça birlikte çalışır (hepsi önceden eğitilmiş, hazır modeller):
-  1. Hasar YOLOv8 modeli  -> çukur ve çatlakları KUTU ile etiketler
-       models/best.pt (elle koyduysanız) veya Hugging Face'ten otomatik indirilen model
-  2. YOLO-World (açık sözlüklü YOLO) -> su birikintisini KUTU ile etiketler
-       (hazır yol hasarı veri setlerinde "su birikintisi" sınıfı yok; YOLO-World'e metinle tanımlanır)
-  3. CLIP sahne sınıflandırması -> fotoğrafın BÜTÜNÜNE bakıp türü belirler
-       (YOLO-World'ün içinde de kullanılan görüntü-metin modeli)
+    1. YOLOv8s fotoğrafta hasarı bulur -> kutu + sınıf + güven
+    2. Kutu pay bırakılarak kırpılır                        (cekirdek/segmentasyon.py -> payli_kutu)
+    3. Çatlak sınıfları -> çatlak U-Net'i (+ hazır U-Net, birleşim),  Çukur -> SAM 2.1 (YOLO kutusu istem olarak)
+       Hangi modelin hangi işte kullanılacağı models/seg/secim.json'da yazar. Çukurda SAM 2.1, eğitimde görülmemiş
+       etiketli sokak fotoğraflarında DeepLabv3+'dan belirgin iyi çıktığı için seçildi (sonuclar/seg_karsilastirma_cukur.md);
+       SAM dosyası yoksa DeepLabv3+'ya dönülür.
+    4. Maske orijinal fotoğraftaki yerine geri konur
+    5. Çıktı: tür, güven, kutular, maskeler, hasarlı piksel oranı (gerçek ölçü / cm² VERİLMEZ)
 
-Nihai tür = CLIP olasılıkları + YOLO bulgularından gelen katkı (bkz. `tur_karari`).
+Hasar modeli (çatlak + çukur): Hugging Face `vinothvikas1987/pothole-detection-yolov8` (RDD2022 sokak fotoğraflarıyla
+eğitilmiş YOLOv8s, 5 sınıf). `models/best.pt` konursa onun yerine o kullanılır (2026-12-05'te ince ayarlı model sokak
+fotoğraflarında çukur/çatlağı karıştırdığı için çıkarıldı: ../arsiv/2026-12-05_cikarilan_modeller/).
+Çukur modeli: `models/cukur_yolo.pt` (Samdutse/pothole-yolov8, tek sınıf). Yalnızca çukur bildiği için büyük çatlakları da
+düşük güvenle çukur sanabilir; bu yüzden kutuları CUKUR_ESIGI (0.50) üstündeyse alınır ve ana modelin çukur kutularıyla
+birleştirilir (aynı yeri gösteren kutulardan güveni yüksek olan kalır). Çatlaklar yalnızca ana modelden gelir.
+Ana modelin "Other" sınıfı (çatlak da çukur da değil) sonuçlara eklenmez.
+Sınıf adları SINIF_ESLEME ile doğru koda çevrilir.
 """
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
 
+import numpy as np
+
+from . import segmentasyon as seg
 from .yardimci import MODEL_DIZIN
 
-# (repo_id, dosya_adı) — sırayla denenir. Birincisi 5 sınıflı (çukur + 3 çatlak türü + diğer).
 MODEL_ADAYLARI = [
     ("vinothvikas1987/pothole-detection-yolov8", "best.pt"),
     ("Samdutse/pothole-yolov8", "best.pt"),
 ]
-WORLD_TABAN = "yolov8s-worldv2.pt"  # ultralytics otomatik indirir
-WORLD_KAYIT = "su_birikintisi_world.pt"  # sınıfları gömülü kayıt (sonraki açılışlarda metin modeli gerekmez)
-WORLD_SINIFLAR = ["water puddle on road"]
-CLIP_MODEL = "ViT-B/32"
 
-# --- Nihai türler
-CUKUR, HASAR, SU, YOK = "Çukur", "Yol hasarı", "Su birikintisi", "Sorun bulunamadı"
-TURLER = [CUKUR, HASAR, SU]
-TUR_IKON = {CUKUR: "🕳️", HASAR: "🧱", SU: "💧", YOK: "✅"}
-
-# CLIP sahne istemleri -> tür
-# (29 açık lisanslı fotoğrafla denenen setler arasında en iyisi: 24/29 doğru)
-SAHNE_ISTEMLERI = [
-    ("a photo of a pothole in the road", CUKUR),
-    ("a photo of a pothole filled with water", CUKUR),
-    ("a photo of cracks in the asphalt", HASAR),
-    ("a photo of a water puddle on the road", SU),
-    ("a photo of a flooded road", SU),
-    ("a photo of a muddy puddle", SU),
-    ("a photo of a road in good condition", YOK),
-]
+# --- Türler
+CUKUR, HASAR, YOK = "Çukur", "Yol hasarı", "Sorun bulunamadı"
+TURLER = [CUKUR, HASAR]
+TUR_IKON = {CUKUR: "🕳️", HASAR: "🧱", YOK: "✅"}
 
 # Hasar modeli sınıf adı (küçük harf, içerir) -> (kod, Türkçe ad)
 SINIF_ESLEME = [
@@ -57,6 +51,10 @@ SINIF_ESLEME = [
     ("d10", ("enine", "Enine çatlak")),
     ("other", ("diger", "Yüzey bozulması")),
 ]
+# YOLO sınıf kodu -> segmentasyon görevi (None: segmentasyon yok, yalnızca kutu)
+SEG_GOREVI = {"cukur": "cukur", "timsah": "catlak", "boyuna": "catlak", "enine": "catlak", "catlak": "catlak", "diger": None}
+# YOLO sınıf kodu -> nihai tür
+SINIF_TUR = {"cukur": CUKUR, "timsah": HASAR, "boyuna": HASAR, "enine": HASAR, "catlak": HASAR, "diger": HASAR}
 
 
 def sinif_cevir(ad: str) -> tuple[str, str]:
@@ -78,9 +76,9 @@ def cihaz() -> str:
 
 @dataclass
 class Modeller:
-    hasar: object  # ultralytics YOLO
-    su: object | None = None  # ultralytics YOLO (YOLO-World, sınıflar gömülü)
-    clip: tuple | None = None  # (model, preprocess, metin_ozellikleri)
+    hasar: object                                   # ultralytics YOLO (çatlak + çukur)
+    cukur: object = None                            # ayrı çukur YOLO'su (models/cukur_yolo.pt varsa)
+    seg: dict = field(default_factory=dict)         # {"catlak": SegModel, "cukur": SegModel}
     notlar: list[str] = field(default_factory=list)
 
 
@@ -91,8 +89,7 @@ def _hasar_modeli():
     yerel = MODEL_DIZIN / "best.pt"
     if yerel.exists():
         return YOLO(str(yerel)), f"Yerel model: {yerel.name}"
-    # daha önce indirilmiş model varsa internete hiç gitme
-    for repo, dosya in MODEL_ADAYLARI:
+    for repo, dosya in MODEL_ADAYLARI:  # daha önce indirilmişse internete gitme
         onceki = MODEL_DIZIN / repo.replace("/", "__") / dosya
         if onceki.exists():
             return YOLO(str(onceki)), f"Hasar modeli: {repo}"
@@ -108,27 +105,23 @@ def _hasar_modeli():
     return None, "Hasar modeli indirilemedi (" + "; ".join(hatalar) + "). models/best.pt dosyasını elle koyabilirsiniz."
 
 
-def _su_modeli():
-    from ultralytics import YOLO, YOLOWorld
-
-    kayit = MODEL_DIZIN / WORLD_KAYIT
-    if not kayit.exists():
-        w = YOLOWorld(str(MODEL_DIZIN / WORLD_TABAN))
-        w.set_classes(WORLD_SINIFLAR)
-        w.save(str(kayit))
-    return YOLO(str(kayit))
+CUKUR_MODELI = "cukur_yolo.pt"   # varsa çukur kutuları bu modelden de alınır (models/cukur_secim.json: neden seçildi)
+CUKUR_ESIGI = 0.50               # tek sınıflı çukur modeli için güven eşiği (çatlakları 0.33-0.40 ile çukur sanıyordu)
+BIRLESTIRME_IOU = 0.5            # bu IoU'nun üstündeki iki çukur kutusu aynı çukur sayılır
 
 
-def _clip():
-    import clip
-    import torch
+def _cukur_modeli():
+    yol = MODEL_DIZIN / CUKUR_MODELI
+    if not yol.exists():
+        return None, ""
+    from ultralytics import YOLO
+    import json
 
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-    model, on_isle = clip.load(CLIP_MODEL, device=dev)
-    with torch.no_grad():
-        t = model.encode_text(clip.tokenize([m for m, _ in SAHNE_ISTEMLERI]).to(dev))
-        t = t / t.norm(dim=-1, keepdim=True)
-    return model, on_isle, t
+    kaynak = ""
+    secim = MODEL_DIZIN / "cukur_secim.json"
+    if secim.exists():
+        kaynak = json.loads(secim.read_text(encoding="utf-8")).get("secilen", "")
+    return YOLO(str(yol)), f"Çukur modeli: {kaynak or yol.name}"
 
 
 def model_yukle():
@@ -141,113 +134,146 @@ def model_yukle():
         return None, bilgi
     m = Modeller(hasar=hasar)
     try:
-        m.su = _su_modeli()
+        m.cukur, cukur_bilgi = _cukur_modeli()
     except Exception as e:
-        m.notlar.append(f"Su birikintisi modeli yüklenemedi: {type(e).__name__}")
-    try:
-        m.clip = _clip()
-    except Exception as e:
-        m.notlar.append(f"Sahne sınıflandırıcı yüklenemedi: {type(e).__name__}")
-    parcalar = ["YOLOv8 hasar", "YOLO-World su" if m.su else None, "CLIP sahne" if m.clip else None]
-    return m, f"{bilgi}\n\nBileşenler: " + ", ".join(p for p in parcalar if p)
+        m.cukur, cukur_bilgi = None, f"Çukur modeli yüklenemedi ({e}); ana YOLO kullanılıyor."
+    if cukur_bilgi:
+        bilgi += f"\n{cukur_bilgi}"
+    m.seg, m.notlar = seg.yukle(seg.model_dizini(MODEL_DIZIN), cihaz())
+    parcalar = (["YOLOv8s (kutu)"] + (["çukur YOLO'su (kutu)"] if m.cukur is not None else [])
+                + [f"{seg.MIMARI_AD[s.mimari]}{' + hazır U-Net' if s.ek is not None else ''} ({g})" for g, s in m.seg.items()])
+    return m, f"{bilgi}\n\nBileşenler: " + ", ".join(parcalar)
 
 
 def isit(m: Modeller) -> None:
     """İlk tahmin (CUDA başlatma vb.) yavaştır; boş bir görüntüyle önceden bir kez çalıştırır."""
     try:
-        import numpy as np
-        from PIL import Image
-
         bos = np.zeros((640, 640, 3), dtype=np.uint8)
         m.hasar.predict(bos, device=cihaz(), verbose=False)
-        if m.su is not None:
-            m.su.predict(bos, device=cihaz(), verbose=False)
-        if m.clip is not None:
-            sahne_olasiliklari(m, Image.fromarray(bos))
+        if m.cukur is not None:
+            m.cukur.predict(bos, device=cihaz(), verbose=False)
+        for s in m.seg.values():
+            if s.mimari == "sam":
+                seg.sam_tahmin(s, bos, [(100, 100, 300, 300)], [(80, 80, 320, 320)], cihaz())
+            else:
+                seg.tahmin_et(s, [bos[:64, :64]], cihaz())
     except Exception:
         pass
 
 
-def _kutular(sonuc, w, h, cevir) -> list[dict]:
+def _kutular(sonuc, w, h) -> list[dict]:
     out = []
     adlar = sonuc.names
     for kutu in sonuc.boxes:
         x1, y1, x2, y2 = (float(v) for v in kutu.xyxy[0].tolist())
         sinif_id = int(kutu.cls[0])
-        kod, tr = cevir(adlar.get(sinif_id, sinif_id) if isinstance(adlar, dict) else adlar[sinif_id])
-        out.append(
-            {
-                "sinif": kod,
-                "tur_tr": tr,
-                "guven": float(kutu.conf[0]),
-                "kutu": (int(x1), int(y1), int(x2), int(y2)),
-                "alan_orani": max(0.0, (x2 - x1) * (y2 - y1) / (w * h)),
-            }
-        )
+        kod, tr = sinif_cevir(adlar.get(sinif_id, sinif_id) if isinstance(adlar, dict) else adlar[sinif_id])
+        out.append({
+            "sinif": kod,
+            "tur_tr": tr,
+            "guven": float(kutu.conf[0]),
+            "kutu": (int(x1), int(y1), int(x2), int(y2)),
+            "alan_orani": max(0.0, (x2 - x1) * (y2 - y1) / (w * h)),
+            "seg_gorevi": SEG_GOREVI.get(kod),
+            "maske": None,          # kırpım bölgesi boyutunda bool dizi (segmentasyon yapıldıysa)
+            "maske_kutu": None,     # maskenin fotoğraftaki yeri (x1,y1,x2,y2) — paylı kutu
+            "seg_model": None,      # "U-Net" / "DeepLabv3+"
+            "piksel_orani": None,   # maskeli piksel / fotoğraf pikseli
+        })
     return out
 
 
-def sahne_olasiliklari(m: Modeller, pil_goruntu) -> dict[str, float]:
-    """CLIP ile fotoğrafın tamamı için {tür: olasılık} (Çukur, Yol hasarı, Su birikintisi, Sorun bulunamadı)."""
-    import torch
-
-    model, on_isle, metin = m.clip
-    dev = metin.device
-    with torch.no_grad():
-        g = model.encode_image(on_isle(pil_goruntu).unsqueeze(0).to(dev))
-        g = g / g.norm(dim=-1, keepdim=True)
-        p = (100.0 * g @ metin.T).softmax(dim=-1)[0].float().cpu().tolist()
-    sonuc = {CUKUR: 0.0, HASAR: 0.0, SU: 0.0, YOK: 0.0}
-    for (_, tur), olasilik in zip(SAHNE_ISTEMLERI, p):
-        sonuc[tur] += olasilik
-    return sonuc
+def _kutuya_kirp(maske, maske_kutu, yolo_kutu):
+    """Maskeyi YOLO kutusunun içine kırpar. Kırpımdaki %15 pay yalnızca modele BAĞLAM göstermek içindir; payın içinde
+    bulunan pikseller (ör. duvar dibi, kaldırım kenarı) hasar olarak boyanmaz: hasarın nerede olduğuna YOLO karar verir,
+    segmentasyon yalnızca kutunun içinde hangi piksellerin hasar olduğunu söyler."""
+    x1, y1 = maske_kutu[0], maske_kutu[1]
+    bx1, by1, bx2, by2 = yolo_kutu
+    ic = np.zeros_like(maske, dtype=bool)
+    ic[max(0, by1 - y1):max(0, by2 - y1), max(0, bx1 - x1):max(0, bx2 - x1)] = True
+    return maske & ic
 
 
-def tur_karari(sahne: dict[str, float], hasar_kutulari: list[dict], su_kutulari: list[dict]) -> tuple[str, float, dict]:
-    """Nihai tür ve güven. Sahne olasılıklarına YOLO bulgularının katkısı eklenir, sonra normalize edilir."""
-    puan = dict(sahne)
-    en = lambda ks, kodlar: max((k["guven"] for k in ks if k["sinif"] in kodlar), default=0.0)  # noqa: E731
-    puan[CUKUR] += 0.35 * en(hasar_kutulari, {"cukur"})
-    puan[HASAR] += 0.25 * en(hasar_kutulari, {"timsah", "boyuna", "enine", "catlak", "diger"})
-    puan[SU] += 0.15 * en(su_kutulari, {"su"})
-    toplam = sum(puan.values()) or 1.0
-    puan = {k: v / toplam for k, v in puan.items()}
-    tur = max(puan, key=puan.get)
-    return tur, puan[tur], puan
+def _iou(a, b) -> float:
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    kesisim = ix * iy
+    birlesim = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - kesisim
+    return kesisim / birlesim if birlesim > 0 else 0.0
+
+
+def _cukurlari_birlestir(cukurlar: list[dict]) -> list[dict]:
+    """İki modelden gelen çukur kutuları: güvene göre sıralanır, öncekiyle IoU > BIRLESTIRME_IOU olan atılır."""
+    kalan: list[dict] = []
+    for t in sorted(cukurlar, key=lambda t: -t["guven"]):
+        if all(_iou(t["kutu"], k["kutu"]) <= BIRLESTIRME_IOU for k in kalan):
+            kalan.append(t)
+    return kalan
+
+
+def tur_karari(tespitler: list[dict]) -> tuple[str, float]:
+    """Tür doğrudan YOLO sınıfından gelir: en az bir çukur kutusu varsa Çukur, yoksa çatlak/diğer varsa Yol hasarı.
+    Güven = o türdeki kutuların en yüksek YOLO güveni. Kutu yoksa 'Sorun bulunamadı'."""
+    if not tespitler:
+        return YOK, 0.0
+    tur = CUKUR if any(SINIF_TUR.get(t["sinif"]) == CUKUR for t in tespitler) else HASAR
+    return tur, max(t["guven"] for t in tespitler if SINIF_TUR.get(t["sinif"], HASAR) == tur)
+
+
+def tam_maske(tespitler: list[dict], w: int, h: int, gorev: str | None = None) -> np.ndarray:
+    """Tespitlerin maskelerini fotoğraf boyutunda tek bir ikili maskede birleştirir (gorev verilirse yalnızca o görev)."""
+    tuval = np.zeros((h, w), dtype=bool)
+    for t in tespitler:
+        if t.get("maske") is not None and (gorev is None or t["seg_gorevi"] == gorev):
+            seg.yerine_koy(tuval, t["maske"], t["maske_kutu"])
+    return tuval
 
 
 def tespit_et(m: Modeller, pil_goruntu, guven_esigi: float = 0.30) -> dict:
-    """Dönüş: {"tur", "guven", "olasiliklar", "tespitler" (çizilecek kutular), "sure_ms"}"""
+    """Dönüş: {"tur", "guven", "olasiliklar", "tespitler", "hasarli_piksel_orani", "segmentasyon_var",
+               "sure_ms", "sure_yolo_ms", "sure_seg_ms"}"""
     w, h = pil_goruntu.size
+    dev = cihaz()
     t0 = time.perf_counter()
-    hasar = _kutular(m.hasar.predict(pil_goruntu, conf=guven_esigi, device=cihaz(), verbose=False)[0], w, h, sinif_cevir)
-    su = []
-    if m.su is not None:
-        su = _kutular(m.su.predict(pil_goruntu, conf=0.10, device=cihaz(), verbose=False)[0], w, h,
-                      lambda _ad: ("su", "Su birikintisi"))
-    if m.clip is not None:
-        tur, guven, olasiliklar = tur_karari(sahne_olasiliklari(m, pil_goruntu), hasar, su)
-    else:  # sınıflandırıcı yoksa yalnızca YOLO kutularına göre karar
-        if any(k["sinif"] == "cukur" for k in hasar):
-            tur = CUKUR
-        elif hasar:
-            tur = HASAR
-        elif su:
-            tur = SU
-        else:
-            tur = YOK
-        guven = max((k["guven"] for k in hasar + su), default=0.0)
-        olasiliklar = {tur: guven}
+    tespitler = [t for t in _kutular(m.hasar.predict(pil_goruntu, conf=guven_esigi, device=dev, verbose=False)[0], w, h)
+                 if t["sinif"] != "diger"]
+    if m.cukur is not None:  # ayrı çukur modeli: yüksek güvenli kutuları ana modelin çukurlarıyla birleştirilir
+        ek = [t for t in _kutular(m.cukur.predict(pil_goruntu, conf=max(guven_esigi, CUKUR_ESIGI), device=dev,
+                                                  verbose=False)[0], w, h) if t["sinif"] == "cukur"]
+        tespitler = [t for t in tespitler if t["sinif"] != "cukur"] + _cukurlari_birlestir(
+            [t for t in tespitler if t["sinif"] == "cukur"] + ek)
+    t1 = time.perf_counter()
 
-    # Gösterilecek kutular: türle tutarlı olanlar (su birikintisi fotoğrafında çatlak kutusu karışıklık yaratmasın)
-    if tur == SU:
-        tespitler = sorted(su, key=lambda k: -k["guven"])[:3] + [k for k in hasar if k["sinif"] == "cukur"]
-    else:
-        tespitler = hasar
+    rgb = np.asarray(pil_goruntu.convert("RGB"))
+    for gorev, sm in m.seg.items():
+        secilen = [t for t in tespitler if t["seg_gorevi"] == gorev]
+        if not secilen:
+            continue
+        kutular = [seg.payli_kutu(t["kutu"], w, h, sm.pay_orani) for t in secilen]
+        if sm.mimari == "sam":  # SAM: tam fotoğraf + YOLO kutusu istem olarak
+            maskeler = seg.sam_tahmin(sm, rgb, [t["kutu"] for t in secilen], kutular, dev)
+        else:
+            maskeler = seg.tahmin_et(sm, [rgb[y1:y2, x1:x2] for x1, y1, x2, y2 in kutular], dev)
+        for t, k, mk in zip(secilen, kutular, maskeler):
+            mk = _kutuya_kirp(mk, k, t["kutu"])
+            t.update(maske=mk, maske_kutu=k, seg_model=seg.MIMARI_AD[sm.mimari], piksel_orani=float(mk.sum()) / (w * h))
+    t2 = time.perf_counter()
+
+    tur, guven = tur_karari(tespitler)
+    segmentasyon_var = any(t["maske"] is not None for t in tespitler)
+    oran = float(tam_maske(tespitler, w, h).sum()) / (w * h) if segmentasyon_var else None
+    olasiliklar: dict[str, float] = {}
+    for t in tespitler:  # arayüz için: her türün en yüksek YOLO güveni (olasılık değil, güven skoru)
+        tt = SINIF_TUR.get(t["sinif"], HASAR)
+        olasiliklar[tt] = max(olasiliklar.get(tt, 0.0), t["guven"])
     return {
         "tur": tur,
         "guven": guven,
         "olasiliklar": olasiliklar,
         "tespitler": tespitler,
-        "sure_ms": (time.perf_counter() - t0) * 1000,
+        "hasarli_piksel_orani": oran,
+        "segmentasyon_var": segmentasyon_var,
+        "sure_ms": (t2 - t0) * 1000,
+        "sure_yolo_ms": (t1 - t0) * 1000,
+        "sure_seg_ms": (t2 - t1) * 1000,
     }

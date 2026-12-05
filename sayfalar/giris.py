@@ -12,7 +12,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 from cekirdek import db, harita
-from cekirdek.yardimci import FOTO_DIZIN, mesafe_m
+from cekirdek.yardimci import mesafe_m
 
 from . import bildir, konum_bileseni, ortak, oturum
 
@@ -25,19 +25,23 @@ def _mesafe_metni(m: float) -> str:
     return f"{m:.0f} m" if m < 1000 else f"{m / 1000:.1f} km"
 
 
+@st.fragment(run_every="10s")  # belediye bir sorunu kapatınca sayılar sayfa yenilenmeden güncellensin
 def _hero():
-    ist = db.istatistikler()
-    ort = f"{ist['ort_cozum_gun']:.1f} gün" if ist["ort_cozum_gun"] is not None else "—"
+    """Açık sorun sayısı herkese ortaktır; diğer sayılar yalnızca giriş yapmış vatandaşın kendi bildirimlerinden
+    gelir ve yalnızca sıfırdan büyükse gösterilir."""
+    kutular = [f"<div><b>{db.istatistikler()['aktif']}</b>açık sorun</div>"]
+    vatandas = oturum.vatandas()
+    if vatandas:
+        ben = db.kullanici_istatistikleri(vatandas["id"])
+        if ben["son7"]:
+            kutular.append(f"<div><b>{ben['son7']}</b>son 7 günde bildirdiğiniz</div>")
+        if ben["cozulen30"]:
+            kutular.append(f"<div><b>{ben['cozulen30']}</b>son 30 günde çözülen bildiriminiz</div>")
     st.markdown(
         '<div class="ys-hero"><h1>Yolda bir sorun mu var?</h1>'
-        "<p>Çukur, yol hasarı veya su birikintisinin fotoğrafını yükleyin. Yapay zekâ türünü belirlesin, "
+        "<p>Çukur veya yol hasarının fotoğrafını yükleyin. Yapay zekâ türünü belirlesin, "
         "bildiriminiz belediyeye iletilsin ve haritada herkesle paylaşılsın.</p>"
-        '<div class="ys-istat">'
-        f"<div><b>{ist['aktif']}</b>açık sorun</div>"
-        f"<div><b>{ist['son7']}</b>son 7 günde bildirildi</div>"
-        f"<div><b>{ist['cozulen30']}</b>son 30 günde çözüldü</div>"
-        f"<div><b>{ort}</b>ortalama çözüm süresi</div>"
-        "</div></div>",
+        f'<div class="ys-istat">{"".join(kutular)}</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -72,9 +76,9 @@ def _kart(k: dict, anahtar_onek: str = "yakin") -> None:
     with st.container(border=True):
         sol, sag = st.columns([1, 2.1], gap="small", vertical_alignment="center")
         with sol:
-            foto = FOTO_DIZIN / k["foto"] if k.get("foto") else None
-            if foto and foto.exists():
-                st.image(str(foto), width="stretch")
+            foto = db.foto_getir(k.get("foto"))
+            if foto:
+                st.image(foto, width="stretch")
             else:
                 st.markdown(f"<div style='font-size:2.4rem;text-align:center'>{ortak.TUR_IKON.get(k['tur'], '⚠️')}</div>",
                             unsafe_allow_html=True)
@@ -94,8 +98,8 @@ def _konumu_isle(geo: dict | None) -> None:
     if not geo:
         return
     if geo.get("hata"):
-        mesaj = konum_bileseni.HATA_MESAJI.get(geo["hata"], "Konum alınamadı.")
-        (st.info if geo.get("otomatik") else st.warning)(mesaj + " Haritaya dokunarak bölgenizi de seçebilirsiniz.")
+        (st.info if geo.get("otomatik") else st.warning)(
+            "Konumunuz alınamadı (izin verilmedi, GPS kapalı veya bağlantı https değil); tüm açık sorunlar listeleniyor.")
         return
     st.session_state[KONUM] = {"lat": geo["lat"], "lon": geo["lon"], "dogruluk": geo.get("dogruluk"), "kaynak": "gps"}
 
@@ -171,17 +175,13 @@ def goster():
             + ('<span style="--r:#1d4ed8">Siz</span>' if konum else "") + "</div>",
             unsafe_allow_html=True,
         )
-        cikti = st_folium(m, height=540, use_container_width=True, key="dashboard_harita", returned_objects=["last_clicked"])
-        tik = cikti.get("last_clicked") if cikti else None
-        if tik and (tik["lat"], tik["lng"]) != st.session_state.get("dashboard_son_tik"):
-            st.session_state["dashboard_son_tik"] = (tik["lat"], tik["lng"])
-            st.session_state[KONUM] = {"lat": tik["lat"], "lon": tik["lng"], "dogruluk": None, "kaynak": "harita"}
-            st.rerun()
+        # Yalnızca gösterim: haritadan konum seçimi, fotoğraf yüklenip yapay zekâ sorunu tespit ettikten sonra
+        # bildirim akışında açılır (bkz. bildir.akis).
+        st_folium(m, height=540, use_container_width=True, key="dashboard_harita", returned_objects=[])
         if konum:
-            kaynak = "GPS" if konum.get("kaynak") == "gps" else "haritadan seçildi"
-            st.caption(f"📍 Konumunuz ({kaynak}) · başka bir bölge için haritaya dokunun")
+            st.caption("📍 Konumunuz (GPS) · haritadan bildirim konumu seçmek için önce fotoğraf yükleyin")
         else:
-            st.caption("Konum izni vermediyseniz haritaya dokunarak bölgenizi seçebilirsiniz.")
+            st.caption("Bildirim konumunu haritadan seçmek için önce yukarıdan fotoğraf yükleyin.")
 
     with liste_kol:
         if konum:
@@ -198,7 +198,7 @@ def goster():
 
     with st.expander("ℹ️ Nasıl çalışır?"):
         st.markdown(
-            "1. **Bildir:** Fotoğraf yükleyin. Yapay zekâ sorunun **🕳️ çukur**, **🧱 yol hasarı** veya **💧 su birikintisi** "
+            "1. **Bildir:** Fotoğraf yükleyin. Yapay zekâ sorunun **🕳️ çukur** mu **🧱 yol hasarı** mı "
             "olduğunu belirler ve YOLO ile fotoğrafta işaretler.\n"
             "2. **Paylaş:** Bildirim belediyeye iletilir ve haritada herkese görünür. Aynı noktadaki aynı türden bildirimler "
             "birleşir; **Ben de gördüm** desteği önceliği artırır.\n"

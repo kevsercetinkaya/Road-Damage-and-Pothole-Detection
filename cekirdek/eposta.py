@@ -10,7 +10,8 @@ from datetime import datetime
 from email.message import EmailMessage
 from email.utils import format_datetime
 
-from .yardimci import FOTO_DIZIN, OUTBOX_DIZIN
+from .db import foto_getir
+from .yardimci import OUTBOX_DIZIN
 
 GONDEREN = "yol-saglik-demo@ornek.local"
 ALICI = "yol-hizmetleri@ornek-belediye.local"
@@ -38,9 +39,9 @@ def simule_gonder(b: dict, birlesti: bool = False, bildiren_eposta: str | None =
         f"Açıklama    : {b.get('aciklama') or '-'}\n"
         f"Bildiren    : {b.get('bildiren') or 'Anonim'} <{bildiren_eposta or '-'}>\n"
     )
-    foto = FOTO_DIZIN / b["foto"] if b.get("foto") else None
-    if foto and foto.exists():
-        msg.add_attachment(foto.read_bytes(), maintype="image", subtype="jpeg", filename=foto.name)
+    foto = foto_getir(b.get("foto"))
+    if foto:
+        msg.add_attachment(foto, maintype="image", subtype="jpeg", filename=b["foto"])
     dosya = OUTBOX_DIZIN / f"{datetime.now():%Y%m%d_%H%M%S}_bildirim{b['id']}.eml"
     dosya.write_bytes(bytes(msg))
     return dosya.name

@@ -1,0 +1,25 @@
+{
+ "secilen_karistirma": 744,
+ "sapma_puani": 0.4611465819765356,
+ "denenen": 3000,
+ "paylar": {
+  "dogrulama": {
+   "pay": {
+    "goruntu": 0.14854586129753916,
+    "catlak": 0.1846991829660807,
+    "cukur": 0.14201762977473065
+   },
+   "grup": 6
+  },
+  "test": {
+   "pay": {
+    "goruntu": 0.14630872483221477,
+    "catlak": 0.12948749690517455,
+    "cukur": 0.15083251714005877
+   },
+   "grup": 8
+  }
+ },
+ "yontem": "katmanli_gruplu",
+ "grup_kurali": "yol"
+}

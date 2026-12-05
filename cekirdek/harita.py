@@ -12,24 +12,22 @@ from html import escape
 import folium
 from PIL import Image
 
-from .yardimci import FOTO_DIZIN
+from .db import foto_getir
 
 VARSAYILAN_MERKEZ = (39.0, 35.0)  # Türkiye
 VARSAYILAN_ZOOM = 6
 DURUM_RENK = {"Alındı": "#f59e0b", "İnceleniyor": "#2563eb", "Onarıldı": "#16a34a"}
-TUR_SIMGE = {"Çukur": "🕳️", "Yol hasarı": "🧱", "Su birikintisi": "💧"}
-TUR_RENK = {"Çukur": "#dc2626", "Yol hasarı": "#ea580c", "Su birikintisi": "#0284c7"}  # herkese açık haritada
+TUR_SIMGE = {"Çukur": "🕳️", "Yol hasarı": "🧱"}
+TUR_RENK = {"Çukur": "#dc2626", "Yol hasarı": "#ea580c"}  # herkese açık haritada
 ONCELIK_RENK = {"Yüksek": "#dc2626", "Orta": "#d97706", "Düşük": "#16a34a"}
 KAROLAR = "OpenStreetMap"  # anahtarsız, herkese açık altlık
 
 
 def _kucuk_foto_html(foto_adi: str | None, genislik: int = 240) -> str:
-    if not foto_adi:
+    veri = foto_getir(foto_adi)
+    if not veri:
         return ""
-    yol = FOTO_DIZIN / foto_adi
-    if not yol.exists():
-        return ""
-    im = Image.open(yol)
+    im = Image.open(io.BytesIO(veri))
     im.thumbnail((genislik, genislik))
     t = io.BytesIO()
     im.convert("RGB").save(t, "JPEG", quality=75)

@@ -8,15 +8,14 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 from cekirdek import db, eposta, harita, hesap, skor, yolo_tespit
-from cekirdek.yardimci import exif_gps, exifsiz_jpeg, kucult, kutulari_ciz, pil_oku
+from cekirdek.yardimci import exif_gps, exifsiz_jpeg, kucult, kutulari_ciz, maskeleri_ciz, pil_oku
 
 from . import konum_bileseni, ortak, oturum
 
-TUR_RENK = {yolo_tespit.CUKUR: (220, 38, 38), yolo_tespit.HASAR: (234, 88, 12), yolo_tespit.SU: (2, 132, 199)}
+TUR_RENK = {yolo_tespit.CUKUR: (220, 38, 38), yolo_tespit.HASAR: (234, 88, 12)}
 TUR_ACIKLAMA = {
     yolo_tespit.CUKUR: "Yol yüzeyinde çukur / göçük",
     yolo_tespit.HASAR: "Çatlak, kırık veya bozulmuş asfalt",
-    yolo_tespit.SU: "Yolda su birikintisi / göllenme",
 }
 
 
@@ -33,20 +32,24 @@ def _analiz(dosya, im):
 
 
 def _sonuc_karti(sonuc: dict):
-    tur, guven = sonuc["tur"], sonuc["guven"]
+    tur = sonuc["tur"]
     if tur == yolo_tespit.YOK:
-        st.warning(f"**{ortak.tur_etiketi(tur)}**  \nFotoğrafta belirgin bir çukur, yol hasarı veya su birikintisi "
-                   "görülmedi. Yine de bildirmek istiyorsanız türü aşağıdan seçin (bildirim **doğrulanmadı** olarak işaretlenir).")
+        st.warning(f"**{ortak.tur_etiketi(tur)}**  \nFotoğrafta belirgin bir çukur veya yol hasarı görülmedi. "
+                   "Sorunu yakından ve net gösteren başka bir fotoğraf yükleyin.")
     else:
-        kesinlik = "yüksek" if guven >= 0.7 else ("orta" if guven >= 0.5 else "düşük")
-        mesaj = f"**{ortak.tur_etiketi(tur)}** · güven %{guven * 100:.0f} ({kesinlik})  \n{TUR_ACIKLAMA[tur]}"
-        (st.success if guven >= 0.5 else st.info)(mesaj)
-        if guven < 0.5:
-            st.caption("Model bu fotoğraftan tam emin değil; tür yanlışsa aşağıda düzeltin.")
-    with st.expander("Tüm olasılıklar"):
-        olas = {t: sonuc["olasiliklar"].get(t, 0.0) for t in [*yolo_tespit.TURLER, yolo_tespit.YOK]}
-        for t, p in sorted(olas.items(), key=lambda x: -x[1]):
-            st.progress(min(1.0, p), text=f"{ortak.tur_etiketi(t)}: %{p * 100:.0f}")
+        st.success(f"**{ortak.tur_etiketi(tur)}**  \n{TUR_ACIKLAMA[tur]}")
+    if sonuc.get("hasarli_piksel_orani") is not None:
+        st.caption(f"Hasarlı piksel oranı: fotoğrafın %{sonuc['hasarli_piksel_orani'] * 100:.2f}'i "
+                   "(piksel oranıdır, gerçek alan ölçüsü değildir)")
+    with st.expander("Tespit ayrıntıları"):
+        if not sonuc["tespitler"]:
+            st.caption("YOLO bu fotoğrafta kutu bulmadı.")
+        for i, t in enumerate(sonuc["tespitler"], 1):
+            maske = (f"{t['seg_model']} maskesi · %{t['piksel_orani'] * 100:.2f} piksel" if t.get("maske") is not None
+                     else ("yalnızca kutu" if t["seg_gorevi"] is None else "maske yok (segmentasyon modeli yüklü değil)"))
+            st.markdown(f"{i}. **{t['tur_tr']}** · {maske}")
+        st.caption(f"Süre: toplam {sonuc['sure_ms']:.0f} ms (YOLO {sonuc['sure_yolo_ms']:.0f} ms, "
+                   f"segmentasyon {sonuc['sure_seg_ms']:.0f} ms)")
 
 
 def _konum_secimi(dosya, gps):
@@ -99,21 +102,32 @@ def akis(dosya):
     sonuc = _analiz(dosya, im)
     vatandas = oturum.vatandas()
 
+    # Konum seçimi ve gönderim yalnızca yapay zekâ fotoğrafta çukur / yol hasarı bulduktan sonra açılır.
+    tespit_var = sonuc is not None and sonuc["tur"] in yolo_tespit.TURLER
+
     sol, sag = st.columns([1, 1], gap="large")
     with sol:
         ortak.bolum(1, "Yapay zekâ ne gördü?")
         if sonuc is None:
-            st.error("Yapay zekâ modeli yüklenemedi; türü aşağıda kendiniz seçebilirsiniz.")
+            st.error("Yapay zekâ modeli yüklenemedi, fotoğraf incelenemedi. Lütfen biraz sonra tekrar deneyin.")
             st.image(im, width="stretch")
             ai_tur, ai_guven, tespitler = None, None, []
         else:
             ai_tur, ai_guven, tespitler = sonuc["tur"], sonuc["guven"], sonuc["tespitler"]
-            st.image(kutulari_ciz(im, tespitler, renk=TUR_RENK.get(ai_tur, (100, 116, 139))), width="stretch",
-                     caption=f"YOLO etiketleri · {len(tespitler)} bölge")
+            gorsel = kutulari_ciz(maskeleri_ciz(im, tespitler), tespitler, renk=TUR_RENK.get(ai_tur, (100, 116, 139)))
+            alt = f"YOLO tespitleri · {len(tespitler)} bölge"
+            if sonuc.get("segmentasyon_var"):
+                alt += (" · renkli alanlar segmentasyon maskesi (turuncu: çatlak pikselleri, kırmızı: çukur; "
+                        "çatlaklar kutusuz, yalnızca bulunan pikseller boyanır)")
+            st.image(gorsel, width="stretch", caption=alt)
             _sonuc_karti(sonuc)
 
     with sag:
         ortak.bolum(2, "Nerede?")
+        if not tespit_var:
+            st.info("Konum seçimi, yapay zekâ fotoğrafta bir çukur veya yol hasarı tespit ettikten sonra açılır.",
+                    icon=":material/lock:")
+            return
         konum = _konum_secimi(dosya, gps)
 
     st.write("")

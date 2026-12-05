@@ -5,7 +5,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timedelta
 
-from .yardimci import FOTO_DIZIN, KOK, mesafe_m
+from .yardimci import ESKI_FOTO_DIZIN, KOK, mesafe_m
 
 DB_YOLU = KOK / "data" / "bildirimler.db"
 BIRLESTIRME_MESAFESI_M = 15.0
@@ -34,6 +34,11 @@ def baglan() -> sqlite3.Connection:
         """CREATE TABLE IF NOT EXISTS fotograflar(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             bildirim_id INTEGER NOT NULL, foto TEXT NOT NULL, olusturma TEXT NOT NULL
+        )"""
+    )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS foto_verileri(
+            ad TEXT PRIMARY KEY, veri BLOB NOT NULL, olusturma TEXT NOT NULL
         )"""
     )
     c.execute(
@@ -71,20 +76,52 @@ def baglan() -> sqlite3.Connection:
     ]:
         if sutun not in {r[1] for r in c.execute(f"PRAGMA table_info({tablo})")}:
             c.execute(f"ALTER TABLE {tablo} ADD COLUMN {sutun} {tip}")
+    global _ESKI_FOTOLAR_AKTARILDI
+    if not _ESKI_FOTOLAR_AKTARILDI:
+        _eski_fotolari_aktar(c)
+        _ESKI_FOTOLAR_AKTARILDI = True
     return c
 
 
+_ESKI_FOTOLAR_AKTARILDI = False
+
+
+def _eski_fotolari_aktar(c: sqlite3.Connection) -> None:
+    """Eski sürümde diske (data/fotograflar/) yazılan fotoğrafları veritabanına taşır (dosyalar silinmez)."""
+    if not ESKI_FOTO_DIZIN.is_dir():
+        return
+    for yol in ESKI_FOTO_DIZIN.glob("*.jpg"):
+        c.execute(
+            "INSERT OR IGNORE INTO foto_verileri(ad, veri, olusturma) VALUES(?,?,?)",
+            (yol.name, yol.read_bytes(), datetime.fromtimestamp(yol.stat().st_mtime).isoformat(timespec="seconds")),
+        )
+    c.commit()
+
+
 def foto_kaydet(jpeg_bytes: bytes) -> str:
-    FOTO_DIZIN.mkdir(parents=True, exist_ok=True)
+    """Fotoğrafı veritabanına (BLOB) kaydeder; bildirim kayıtlarında kullanılacak adı döndürür."""
     ad = f"{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}.jpg"
-    (FOTO_DIZIN / ad).write_bytes(jpeg_bytes)
+    with baglan() as c:
+        c.execute(
+            "INSERT INTO foto_verileri(ad, veri, olusturma) VALUES(?,?,?)",
+            (ad, sqlite3.Binary(jpeg_bytes), datetime.now().isoformat(timespec="seconds")),
+        )
     return ad
+
+
+def foto_getir(ad: str | None) -> bytes | None:
+    """Adı verilen fotoğrafın JPEG baytları; yoksa None."""
+    if not ad:
+        return None
+    with baglan() as c:
+        r = c.execute("SELECT veri FROM foto_verileri WHERE ad=?", (ad,)).fetchone()
+    return bytes(r["veri"]) if r else None
 
 
 def yakin_bildirim(c, lat: float, lon: float, tur: str | None = None):
     """Onarılmamış ve (verildiyse) AYNI TÜRDEKİ bildirimler arasında 15 m içindeki en yakını.
 
-    Aynı yerdeki çukur ile su birikintisi farklı sorunlardır; birleştirilmez.
+    Aynı yerdeki çukur ile yol hasarı farklı sorunlardır; birleştirilmez.
     """
     en_iyi, en_d = None, 1e12
     sorgu, arg = "SELECT * FROM bildirimler WHERE durum != 'Onarıldı'", ()
@@ -235,6 +272,17 @@ def istatistikler() -> dict:
     }
 
 
+def kullanici_istatistikleri(hesap_id: int | None) -> dict:
+    """Ana sayfa için vatandaşın kendi sayıları: son 7 günde bildirdikleri, son 30 günde çözülen bildirimleri."""
+    simdi = datetime.now()
+    hafta, ay = (simdi - timedelta(days=7)).isoformat(), (simdi - timedelta(days=30)).isoformat()
+    kayitlar = kullanici_bildirimleri(hesap_id)
+    return {
+        "son7": sum(k["benim_tarihim"] >= hafta for k in kayitlar),
+        "cozulen30": sum(k["durum"] == "Onarıldı" and (k["guncelleme"] or "") >= ay for k in kayitlar),
+    }
+
+
 def gecmis(bildirim_id: int) -> list[dict]:
     with baglan() as c:
         return [dict(r) for r in c.execute(
@@ -247,4 +295,5 @@ def tumunu_sil() -> None:
     with baglan() as c:
         c.execute("DELETE FROM bildirimler")
         c.execute("DELETE FROM fotograflar")
+        c.execute("DELETE FROM foto_verileri")
         c.execute("DELETE FROM durum_gecmisi")

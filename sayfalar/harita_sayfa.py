@@ -7,7 +7,7 @@ from cekirdek import db, harita
 
 from . import ortak, oturum
 
-TURLER = ["Çukur", "Yol hasarı", "Su birikintisi"]
+TURLER = ["Çukur", "Yol hasarı"]
 
 
 def goster():
@@ -30,9 +30,9 @@ def goster():
     uygun = [k for k in acik if (k["tur"] in turler or k["tur"] not in TURLER)
              and k["oncelik"] in oncelik and (k["dogrulandi"] or not sadece_dogrulanan)]
 
-    m1, m2, m3, m4 = st.columns(4)
+    m1, m2, m3 = st.columns(3)
     m1.metric("Gösterilen", f"{len(uygun)} / {len(acik)}")
-    for kol, tur in zip((m2, m3, m4), TURLER):
+    for kol, tur in zip((m2, m3), TURLER):
         kol.metric(ortak.tur_etiketi(tur), sum(k["tur"] == tur for k in uygun))
 
     st.markdown(

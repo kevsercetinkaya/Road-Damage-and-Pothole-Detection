@@ -13,7 +13,8 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from reportlab.graphics.shapes import Circle, Drawing, Line, Rect, String
 
-from .yardimci import FONT_KALIN, FONT_NORMAL, FOTO_DIZIN
+from .db import foto_getir
+from .yardimci import FONT_KALIN, FONT_NORMAL
 
 pdfmetrics.registerFont(TTFont("DV", str(FONT_NORMAL)))
 pdfmetrics.registerFont(TTFont("DV-B", str(FONT_KALIN)))
@@ -117,10 +118,10 @@ def pdf_olustur(kayitlar: list[dict], baslik_notu: str = "") -> bytes:
         if k.get("aciklama"):
             metin += f'<br/>Açıklama: {k["aciklama"]}'
         blok.append(Paragraph(metin, st["n"]))
-        foto = FOTO_DIZIN / k["foto"] if k.get("foto") else None
-        if foto and foto.exists():
+        foto = foto_getir(k.get("foto"))
+        if foto:
             blok.append(Spacer(1, 3))
-            blok.append(Image(str(foto), width=8 * cm, height=8 * cm, kind="proportional", hAlign="LEFT"))
+            blok.append(Image(io.BytesIO(foto), width=8 * cm, height=8 * cm, kind="proportional", hAlign="LEFT"))
         blok.append(Spacer(1, 8))
         o.extend(blok)
 

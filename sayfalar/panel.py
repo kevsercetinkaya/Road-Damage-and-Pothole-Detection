@@ -12,14 +12,13 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 from cekirdek import db, eposta, harita, hesap, rapor
-from cekirdek.yardimci import FOTO_DIZIN
 
 from . import ortak, oturum
 
 ORNEKLER = [
     (40.9903, 29.0290, "Çukur", "Yüksek", 22.0, 1, 4),
     (40.9911, 29.0312, "Yol hasarı", "Orta", 55.0, 1, 2),
-    (40.9889, 29.0270, "Su birikintisi", "Düşük", 82.0, 1, 1),
+    (40.9889, 29.0270, "Yol hasarı", "Düşük", 82.0, 1, 1),
     (40.9920, 29.0335, "Çukur", "Orta", 48.0, 1, 3),
 ]
 HAZIR_YANITLAR = {
@@ -49,9 +48,9 @@ def _is_karti(k: dict):
     with st.container(border=True):
         foto_kol, bilgi_kol, islem_kol = st.columns([1, 1.8, 1.8], gap="medium")
         with foto_kol:
-            foto = FOTO_DIZIN / k["foto"] if k.get("foto") else None
-            if foto and foto.exists():
-                st.image(str(foto), width="stretch")
+            foto = db.foto_getir(k.get("foto"))
+            if foto:
+                st.image(foto, width="stretch")
             else:
                 st.markdown(f"<div style='font-size:2.6rem;text-align:center'>{ortak.TUR_IKON.get(k['tur'], '⚠️')}</div>",
                             unsafe_allow_html=True)
@@ -117,12 +116,12 @@ def goster():
         a, b, c2 = st.columns([1.4, 1.4, 1])
         durum_f = a.segmented_control("Durum", ["Alındı", "İnceleniyor", "Onarıldı"], default=["Alındı", "İnceleniyor"],
                                       selection_mode="multi", key="panel_durum_f")
-        tur_f = b.segmented_control("Tür", ["Çukur", "Yol hasarı", "Su birikintisi"],
-                                    default=["Çukur", "Yol hasarı", "Su birikintisi"], selection_mode="multi",
+        tur_f = b.segmented_control("Tür", ["Çukur", "Yol hasarı"],
+                                    default=["Çukur", "Yol hasarı"], selection_mode="multi",
                                     key="panel_tur_f", format_func=ortak.tur_etiketi)
         siralama = c2.selectbox("Sıralama", ["Öncelik", "En yeni", "En çok bildirilen"], key="panel_sira")
         liste = [k for k in kayitlar if k["durum"] in (durum_f or []) and (k["tur"] in (tur_f or []) or k["tur"] not in
-                 ("Çukur", "Yol hasarı", "Su birikintisi"))]
+                 ("Çukur", "Yol hasarı"))]
         if siralama == "Öncelik":
             liste.sort(key=lambda k: (ONCELIK_SIRA.get(k["oncelik"], 3), -k["sayac"]))
         elif siralama == "En çok bildirilen":

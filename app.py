@@ -1,4 +1,4 @@
-"""Yol Sağlık — Çukur / Yol hasarı / Su birikintisi bildirim platformu (Streamlit)
+"""Yol Sağlık — Çukur / Yol hasarı bildirim platformu (Streamlit)
 
 İki ayrı modül:
   • Vatandaş: herkes (giriş yapmadan) haritaya bildirim yapabilir; hesabıyla giriş yapan,

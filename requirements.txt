@@ -7,8 +7,6 @@ pillow
 reportlab
 ultralytics>=8.2
 huggingface_hub
-# CLIP (YOLO-World sınıfları + sahne sınıflandırma için)
-ftfy
-regex
-clip @ git+https://github.com/ultralytics/CLIP.git
+# U-Net / DeepLabv3+ segmentasyon (models/seg/ altındaki eğitilmiş ağırlıklar için)
+segmentation-models-pytorch>=0.3
 # GPU (RTX 3050) için PyTorch'u CUDA'lı kurun: https://pytorch.org/get-started/locally/

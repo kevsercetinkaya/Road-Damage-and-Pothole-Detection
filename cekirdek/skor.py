@@ -5,7 +5,7 @@ Her tespit için şiddet:   s = ağırlık(sınıf) * min(1, alan_oranı / 0.10)
 Toplam hasar:            H = min(1, Σ s)
 Yol Sağlık Skoru:        100 - 100*H      (100 = sağlam, 0 = çok kötü)
 Öncelik (skora göre):    < 40 Yüksek,  < 70 Orta,  aksi Düşük
-Çukur varsa öncelik en az "Orta" olur (sürüş güvenliği). Su birikintisi ağırlığı 0.5.
+Çukur varsa öncelik en az "Orta" olur (sürüş güvenliği).
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ AGIRLIK = {
     "boyuna": 0.4,
     "catlak": 0.4,
     "diger": 0.3,
-    "su": 0.5,
 }
 TAM_SIDDET_ALANI = 0.10
 EN_AZ_GUVEN = 0.0
@@ -36,7 +35,7 @@ def oncelik_etiketi(skor: float) -> str:
 
 
 def hesapla(tespitler: list[dict], tur: str | None = None) -> dict:
-    """tur: yapay zekânın/kullanıcının belirlediği nihai tür (Çukur, Yol hasarı, Su birikintisi)."""
+    """tur: yapay zekânın/kullanıcının belirlediği nihai tür (Çukur, Yol hasarı)."""
     toplam = sum(tespit_siddeti(t) for t in tespitler)
     hasar = min(1.0, toplam)
     skor = round(100 - 100 * hasar, 1)
